@@ -4084,6 +4084,11 @@ async function ejecutarBulkEdit() {
   const cambios = {};
   if (nuevoCliente) cambios.cliente = nuevoCliente;
   if (nuevoCargo)   cambios.cargo   = nuevoCargo;
+  if (nuevoCliente) {
+    const repetidosBulk = _activosRepetidosEnCentro(ids.map(id => EMPLEADOS.find(e => e.id === id)).filter(Boolean)
+      .map(e => Object.assign({}, e, { cliente: nuevoCliente })));
+    if (repetidosBulk.length) { _avisoActivoRepetido(repetidosBulk); return; }
+  }
 
   const desc = [
     nuevoCliente ? nombreCampo('clientes') + ' → "' + nuevoCliente + '"' : null,
@@ -4172,6 +4177,9 @@ async function ejecutarTrasladar() {
   const ids = [..._selectedEmps];
   const fecha = _fromInputDate(fechaRaw);
   if (!(await _siguenEnMisContratos(ids))) { cerrarModalTrasladar(); limpiarSeleccion(); return; }
+  const repetidosTraslado = _activosRepetidosEnCentro(ids.map(id => EMPLEADOS.find(e => e.id === id)).filter(Boolean)
+    .map(e => Object.assign({}, e, { cliente: nuevoCliente })));
+  if (repetidosTraslado.length) { _avisoActivoRepetido(repetidosTraslado); return; }
 
   // Capturar cliente anterior de cada empleado antes de actualizar
   const snapshots = ids.map(id => {
@@ -4243,11 +4251,10 @@ async function ejecutarReingreso() {
   const fechaIngreso   = _fromInputDate(fechaIngresoRaw);
   const fechaFinNueva  = fechaFinNuevaRaw ? _fromInputDate(fechaFinNuevaRaw) : '';
 
-  // Con contratos: que el registro siga en sus contratos y, si el nuevo queda ACTIVO, que la cédula
-  // no esté ACTIVA en un contrato que no ve
+  // Con contratos: que el registro siga en sus contratos (un contrato activo en otro centro de costo
+  // ya se permite)
   if (_tieneContratos()) {
     if (!(await _siguenEnMisContratos([emp.id]))) { cerrarModalReingreso(); return; }
-    if (!fechaFinNueva && emp.cedula && await _cedulaActivaEnOtroContrato(emp.cedula)) return;
   }
 
   if (!confirm('¿Confirmar el reingreso de ' + (emp.nombre||'—') + '?\n\nEl contrato actual quedará INACTIVO (retiro: ' + fechaFinActual + ') y se creará un nuevo registro ' + (fechaFinNueva ? 'con ingreso ' + fechaIngreso + ' y retiro ' + fechaFinNueva + '.' : 'ACTIVO con ingreso ' + fechaIngreso + '.'))) return;
@@ -4798,6 +4805,31 @@ function _snapToCatalog(value, catKey){
   return match || value;
 }
 
+// ── Dos contratos a la vez ───────────────────────────────────────────────────────────
+// Una persona puede tener un contrato ACTIVO en cada centro de costo (Juan, 23/11/2026: hay quienes trabajan a la
+// vez con SINUGRAVAS y con Juan David Posada Restrepo), pero no dos en el mismo: eso sí sería un error.
+// De los registros de «cambiados», como quedarían después de un cambio, los que dejarían a su persona con dos
+// contratos ACTIVOS en el mismo centro de costo (con los demás registros o entre ellos mismos)
+function _activosRepetidosEnCentro(cambiados) {
+  const ids = new Set(cambiados.map(e => e.id));
+  const llave = e => e.cedula + '|' + _claveCentro(e.cliente);
+  const cuenta = {};
+  EMPLEADOS.filter(e => !ids.has(e.id)).concat(cambiados)
+    .forEach(e => { if (e.estado === 'ACTIVO' && e.cedula) cuenta[llave(e)] = (cuenta[llave(e)] || 0) + 1; });
+  return cambiados.filter(e => e.estado === 'ACTIVO' && e.cedula && cuenta[llave(e)] > 1);
+}
+function _avisoActivoRepetido(repetidos) {
+  const e = repetidos[0];
+  showToast('⚠ ' + escapeHTML(e.nombre || ('CC ' + e.cedula)) + ' ya tiene un contrato ACTIVO en ' + escapeHTML(e.cliente || sinCampo('clientes'))
+    + (repetidos.length > 1 ? ' (y ' + (repetidos.length - 1) + ' más)' : '') + '. Puede tener un contrato activo en cada '
+    + escapeHTML(nombreCampoMin('clientes')) + ', pero no dos en el mismo. No se cambió nada.');
+}
+// Una fila por persona (por la cédula), para contar personas y no contratos
+function _unaPorPersona(registros) {
+  const vistas = new Set();
+  return registros.filter(e => { const k = e.cedula || ('id:' + e.id); if (vistas.has(k)) return false; vistas.add(k); return true; });
+}
+
 async function saveEdit(){
   if (_soloConsulta('empleados', 'duplicados')) return;
   // Helper: leer valor de un campo del formulario
@@ -4862,25 +4894,27 @@ async function saveEdit(){
   datosNuevos.municipio = _snapToCatalog(datosNuevos.municipio, 'municipios');
   datosNuevos.lugar_trabajo = _snapToCatalog(datosNuevos.lugar_trabajo, 'lugaresTrabajo');
 
-  // No permitir crear un empleado NUEVO como ACTIVO si esa misma cédula ya está ACTIVA en
-  // otro contrato — evita que una persona quede con 2 contratos activos a la vez por error.
-  // Solo aplica al crear (no al editar uno existente ni al usar "Reingreso", que primero
-  // cierra el contrato anterior).
+  // Un contrato ACTIVO en cada centro de costo, pero no dos en el mismo. Se revisa al crear y, al editar, si
+  // cambia el centro de costo, el estado o la cédula («Reingreso» primero cierra el contrato anterior). Si al
+  // crear la persona ya tiene un contrato activo en otro centro de costo, se pregunta antes de agregar este.
+  const regAntes = _editingEmpId ? EMPLEADOS.find(e => e.id === _editingEmpId) : null;
+  if (!regAntes || regAntes.estado !== 'ACTIVO' || regAntes.cedula !== datosNuevos.cedula
+      || _claveCentro(regAntes.cliente) !== _claveCentro(datosNuevos.cliente)) {
+    const repetidos = _activosRepetidosEnCentro([Object.assign({}, regAntes, datosNuevos, { id: _editingEmpId || undefined })]);
+    if (repetidos.length) { _avisoActivoRepetido(repetidos); return; }
+  }
   if (!_editingEmpId && datosNuevos.estado === 'ACTIVO' && datosNuevos.cedula) {
-    const activoExistente = EMPLEADOS.find(e => e.cedula === datosNuevos.cedula && e.estado === 'ACTIVO');
-    if (activoExistente) {
-      showToast('⚠ Esta cédula ya está ACTIVA en otro contrato: ' + (activoExistente.cliente||sinCampo('clientes')) + ' — ' + (activoExistente.cargo||sinCampo('cargos')) + '. No se puede agregar como activo mientras ese contrato siga activo.');
-      return;
-    }
+    const otros = EMPLEADOS.filter(e => e.cedula === datosNuevos.cedula && e.estado === 'ACTIVO');
+    if (otros.length && !confirm('Esta persona ya tiene un contrato ACTIVO en '
+        + otros.map(e => (e.cliente || sinCampo('clientes')) + (e.cargo ? ' como ' + e.cargo : '')).join(' y en ')
+        + '.\n\n¿Agregar este otro contrato en ' + (datosNuevos.cliente || sinCampo('clientes')) + '? Quedará con '
+        + (otros.length + 1) + ' contratos activos a la vez.')) return;
   }
 
-  // Con contratos (fase 7, etapa 2): el cliente debe ser uno de sus contratos, y al crear un ACTIVO
-  // se revisa que la cédula no esté ACTIVA en un contrato que no ve. Al editar, que el registro siga
-  // en sus contratos.
+  // Con contratos (fase 7, etapa 2): el cliente debe ser uno de sus contratos. Al editar, que el registro siga
+  // en sus contratos. Un contrato activo que no ve está en otro centro de costo, y eso ya se permite.
   if (_tieneContratos()) {
     if (!_clientePermitido(datosNuevos.cliente)) { _avisoClienteNoPermitido(datosNuevos.cliente); return; }
-    if (!_editingEmpId && datosNuevos.estado === 'ACTIVO' && datosNuevos.cedula
-        && await _cedulaActivaEnOtroContrato(datosNuevos.cedula)) return;
     if (_editingEmpId && !(await _siguenEnMisContratos([_editingEmpId]))) { closeEditModal(); return; }
   }
 
@@ -5681,7 +5715,7 @@ function _empCard(e, badgeHtml, cardClass) {
 
 // ── Tab 1: Cumpleaños ────────────────────────────────────────────────────
 function _buildCumpleanos(container) {
-  const activos = EMPLEADOS.filter(e => e.estado === 'ACTIVO' && e.nacimiento);
+  const activos = _unaPorPersona(EMPLEADOS.filter(e => e.estado === 'ACTIVO' && e.nacimiento));   // una vez por persona
   const hoy = new Date();
 
   // Ordenar por días hasta cumpleaños
@@ -6344,8 +6378,13 @@ let _chartInstances = {};
 
 function refreshDashboard() {
   const total    = EMPLEADOS.length;
-  const activos  = EMPLEADOS.filter(e=>e.estado==='ACTIVO').length;
-  const inactivos= total - activos;
+  // Empleados activos son personas: quien tiene un contrato activo en cada centro de costo cuenta una vez
+  const contratosActivos = EMPLEADOS.filter(e=>e.estado==='ACTIVO');
+  const porPersona = {};
+  contratosActivos.forEach(e=>{ const k=e.cedula||('id:'+e.id); porPersona[k]=(porPersona[k]||0)+1; });
+  const activos  = Object.keys(porPersona).length;
+  const conVarios= Object.values(porPersona).filter(n=>n>1).length;
+  const inactivos= total - contratosActivos.length;
 
   // Cedulas con mas de 1 registro
   const cedCount = {};
@@ -6366,11 +6405,13 @@ function refreshDashboard() {
   }
 
   // Actualizar tarjetas
-  const pct = total ? ((activos/total)*100).toFixed(1) : 0;
+  const pct = total ? ((contratosActivos.length/total)*100).toFixed(1) : 0;
   document.getElementById('stat-total').textContent     = total.toLocaleString('es-CO');
   document.getElementById('stat-total-sub').textContent = `Histórico importado`;
   document.getElementById('stat-activos').textContent   = activos.toLocaleString('es-CO');
-  document.getElementById('stat-activos-sub').textContent = `${pct}% del total de registros`;
+  document.getElementById('stat-activos-sub').textContent = conVarios
+    ? `${contratosActivos.length} contratos activos · ${conVarios} ${conVarios===1?'persona':'personas'} con más de uno`
+    : `${pct}% del total de registros`;
   document.getElementById('stat-inactivos').textContent = inactivos.toLocaleString('es-CO');
   document.getElementById('stat-historial').textContent = conHistorial.toLocaleString('es-CO');
 
@@ -6544,9 +6585,12 @@ function buildCharts() {
   const total    = EMPLEADOS.length;
   const inactivos= total - activos.length;
 
+  // Género y escolaridad cuentan personas (una vez aunque tengan dos contratos); centro de costo y cargo, contratos
+  const personas = _unaPorPersona(activos);
+
   // ── Genero donut
-  const fem = activos.filter(e=>e.genero==='FEMENINO').length;
-  const mas = activos.filter(e=>e.genero==='MASCULINO').length;
+  const fem = personas.filter(e=>e.genero==='FEMENINO').length;
+  const mas = personas.filter(e=>e.genero==='MASCULINO').length;
   const elG = document.getElementById('chartGenero');
   if(elG && (fem+mas)>0){
     _chartInstances.genero = new Chart(elG,{
@@ -6596,7 +6640,7 @@ function buildCharts() {
 
   // ── Escolaridad (mini barras)
   const escCounts = {};
-  activos.forEach(e=>{ const k=e.escolaridad||'Sin dato'; escCounts[k]=(escCounts[k]||0)+1; });
+  personas.forEach(e=>{ const k=e.escolaridad||'Sin dato'; escCounts[k]=(escCounts[k]||0)+1; });
   const topEsc = Object.entries(escCounts).sort((a,b)=>b[1]-a[1]).slice(0,6);
   const maxEsc = topEsc[0]?.[1]||1;
   const elEsc = document.getElementById('chartEscolaridad');
@@ -8106,7 +8150,7 @@ function novSearchEmployee() {
       + 'onclick="novSelectEmployee(' + e.id + ')">'
       + '<div class="emp-avatar ' + g + '" style="width:28px;height:28px;font-size:10px;flex-shrink:0">' + escapeHTML(ini) + '</div>'
       + '<div style="flex:1"><div style="font-size:13px;font-weight:600;color:var(--text)">' + escapeHTML(e.nombre) + '</div>'
-      + '<div style="font-size:11px;color:var(--text3)">CC ' + escapeHTML(e.cedula) + ' · ' + escapeHTML(e.cargo||'Sin cargo') + '</div></div>'
+      + '<div style="font-size:11px;color:var(--text3)">CC ' + escapeHTML(e.cedula) + ' · ' + escapeHTML(e.cargo||'Sin cargo') + ' · ' + escapeHTML(e.cliente||sinCampo('clientes')) + '</div></div>'
       + '<span class="badge ' + (e.estado==='ACTIVO'?'badge-activo':'badge-inactivo') + '" style="font-size:10px">' + escapeHTML(e.estado) + '</span>'
       + '</div>';
   }).join('');
@@ -8813,8 +8857,12 @@ function validateNovRow(row, cie10Map) {
     issues.push({ type:'err', field:'Cédula', msg:`Cédula "${escapeHTML(row.cedula)}" — formato inválido (solo dígitos, 4 a 12 caracteres)` });
   } else {
     const candidatos = EMPLEADOS.filter(e => e.cedula === row.cedula);
-    emp = candidatos.find(e => e.estado === 'ACTIVO') || candidatos[0] || null;
+    // Con un contrato activo en cada centro de costo, la novedad queda en el último que se registró, con aviso
+    const activosCand = candidatos.filter(e => e.estado === 'ACTIVO').sort((a, b) => b.id - a.id);
+    emp = activosCand[0] || candidatos[0] || null;
     if (!emp) issues.push({ type:'err', field:'Cédula', msg:`No existe ningún empleado guardado con la cédula ${escapeHTML(row.cedula)} — regístralo primero en Empleados` });
+    else if (activosCand.length > 1) issues.push({ type:'warn', field:'Cédula', msg:`Tiene ${activosCand.length} contratos activos (${activosCand.map(e => escapeHTML(e.cliente || sinCampo('clientes'))).join(' y ')}): `
+      + `la novedad queda en ${escapeHTML(emp.cliente || sinCampo('clientes'))}, el último que se registró. Si es del otro, regístrala a mano en ese contrato` });
   }
   row._emp = emp;
 
@@ -10235,22 +10283,6 @@ function _textoMisContratos() { return _currentUser.contratosInfo.map(c => c.nom
 function _avisoClienteNoPermitido(nombre) {
   showToast('Solo puedes usar tus contratos: ' + _textoMisContratos() + '. «' + (nombre || sinCampo('clientes')) + '» no es uno de ellos.');
 }
-// Antes de crear (o reingresar) un empleado ACTIVO: ¿esa cédula está ACTIVA en un contrato que la
-// persona no ve? La base solo responde sí o no. Devuelve true si hay que detenerse (y ya avisó).
-async function _cedulaActivaEnOtroContrato(cedula) {
-  try {
-    const { data, error } = await sb.rpc('rh_cedula_activa_en_otro_contrato', { p_cedula: cedula });
-    if (error) throw error;
-    if (data === true) {
-      showToast('⚠ Esta cédula ya está ACTIVA en otro contrato que no está entre los tuyos. No se puede agregar como activo mientras ese contrato siga activo: pídele a quien maneja todos los contratos que revise el caso.');
-      return true;
-    }
-    return false;
-  } catch (e) {
-    showToast('No se pudo revisar si la cédula está activa en otro contrato. Intenta de nuevo.');
-    return true;
-  }
-}
 // Con contratos, un registro puede salir de sus contratos mientras la página está abierta (un
 // traslado hecho por otra persona: el tiempo real no se lo avisa). Si se intentara cambiar, la base
 // no cambiaría nada y no daría error. Por eso, antes de cambiar o borrar, se revisa que sigan
@@ -11321,13 +11353,17 @@ function validateRow(row) {
     }
   }
 
-  // Detecci\xf3n de duplicados en memoria
+  // Detecci\xf3n de duplicados en memoria: un contrato activo en cada centro de costo se permite (Juan, 23/11/2026),
+  // dos en el mismo no
   if(row.cedula){
     const ced=row.cedula.toString().trim();
     const found=EMPLEADOS.filter(e=>e.cedula===ced);
-    if(found.some(e=>e.estado==='ACTIVO')){
-      const emp=found.find(e=>e.estado==='ACTIVO');
-      issues.push({type:'dup', field:'C\xe9dula', msg:`C\xe9dula ${escapeHTML(ced)} ya existe activo en: ${escapeHTML(emp?.cliente||'')}`});
+    const activosCed=found.filter(e=>e.estado==='ACTIVO');
+    const enMismo=activosCed.find(e=>_claveCentro(e.cliente)===_claveCentro(row.cliente));
+    if(enMismo){
+      issues.push({type:'dup', field:'C\xe9dula', msg:`C\xe9dula ${escapeHTML(ced)} ya existe activo en: ${escapeHTML(enMismo.cliente||'')}`});
+    } else if(activosCed.length){
+      issues.push({type:'warn', field:'C\xe9dula', msg:`C\xe9dula ${escapeHTML(ced)} ya tiene un contrato activo en: ${activosCed.map(e=>escapeHTML(e.cliente||'')).join(', ')}. Queda con ${activosCed.length+1} contratos activos a la vez`});
     } else if(found.length>0){
       issues.push({type:'warn', field:'C\xe9dula', msg:`C\xe9dula ${escapeHTML(ced)} tiene historial (${found.length} registro${found.length!==1?'s':''})`});
     }
@@ -12022,6 +12058,11 @@ async function ejecutarMasEdit(){
   }
 
   const ids = [..._masEditSelected];
+  if(cambios.cliente){
+    const repetidosMas = _activosRepetidosEnCentro(ids.map(id => EMPLEADOS.find(e => e.id === id)).filter(Boolean)
+      .map(e => Object.assign({}, e, cambios)));
+    if(repetidosMas.length){ _avisoActivoRepetido(repetidosMas); return; }
+  }
   if(!confirm(
     'Se aplicará a ' + ids.length.toLocaleString('es-CO') + ' empleado(s):\n\n' + descPartes.join('\n') + '\n\n¿Confirmar? Esta acción no se puede deshacer.'
   )) return;
@@ -12211,10 +12252,14 @@ async function _persistirIgnorar(tipo, clave) {
   } catch (e) { /* si falla el guardado, al menos queda ignorado en esta sesión */ }
 }
 
-// ── ACCIÓN: Resolver duplicado exacto (misma cédula, 2+ activos) ──────────
-async function resolverDupExacto(cedula, accion) {
+// ── ACCIÓN: Resolver duplicado exacto (misma cédula, 2+ activos en el mismo centro de costo) ──────────
+// La llave es «cédula|centro de costo»: solo se tocan los activos de ese centro de costo, porque en otro la
+// persona puede tener su propio contrato activo
+const _llaveDupExacto = (cedula, centro) => cedula + '|' + _claveCentro(centro);
+async function resolverDupExacto(llave, accion) {
   if (_soloConsulta('duplicados')) return;
-  const registros = EMPLEADOS.filter(e => e.cedula === cedula && e.estado === 'ACTIVO');
+  const cedula = String(llave).split('|')[0];
+  const registros = EMPLEADOS.filter(e => e.cedula === cedula && e.estado === 'ACTIVO' && _llaveDupExacto(e.cedula, e.cliente) === llave);
   if (registros.length < 2) { showToast('No se encontraron los registros'); return; }
 
   // Ordenar por ingreso: el más antiguo primero
@@ -12241,8 +12286,8 @@ async function resolverDupExacto(cedula, accion) {
     } finally { hideBlockingOverlay(); }
 
   } else if (accion === 'historial') {
-    _dupDismissed.add(cedula);
-    _persistirIgnorar('exact', cedula);
+    _dupDismissed.add(llave);
+    _persistirIgnorar('exact', llave);
     showToast('&#10003; Marcado como historial laboral v\xe1lido — no volver\xe1 a aparecer');
     await logAudit('update','empleados',cedula,'Historial v\xe1lido: dos registros activos confirmados');
 
@@ -12623,11 +12668,13 @@ function buildDuplicados() {
     _updateDupBadge(0,0,0); return;
   }
 
-  // ── Duplicados exactos: misma cédula, 2+ registros ACTIVOS ──────────
+  // ── Duplicados exactos: misma cédula, 2+ registros ACTIVOS en el mismo centro de costo. Un contrato activo
+  //    en cada centro de costo no es duplicado (Juan, 23/11/2026). Los que se marcaron antes como historial
+  //    válido quedaron guardados solo con la cédula, y también cuentan
   const activosByCed={};
-  EMPLEADOS.forEach(e=>{ if(e.cedula&&e.estado==='ACTIVO') (activosByCed[e.cedula]=activosByCed[e.cedula]||[]).push(e); });
+  EMPLEADOS.forEach(e=>{ if(e.cedula&&e.estado==='ACTIVO'){ const k=_llaveDupExacto(e.cedula,e.cliente); (activosByCed[k]=activosByCed[k]||[]).push(e); } });
   const exactGroupsAll=Object.entries(activosByCed).filter(([,a])=>a.length>1);
-  const exactGroups=exactGroupsAll.filter(([ced,])=>!_dupDismissed.has(ced));
+  const exactGroups=exactGroupsAll.filter(([llave,a])=>!_dupDismissed.has(llave)&&!_dupDismissed.has(a[0].cedula));
 
   const elExact=document.getElementById('dup-content-exact');
   if(!exactGroups.length){
@@ -12636,8 +12683,8 @@ function buildDuplicados() {
   } else {
     const ignoradosExact = exactGroupsAll.length - exactGroups.length;
     const infoExact = ignoradosExact ? '<div style="font-size:11px;color:var(--text3);margin-bottom:10px">'+exactGroups.length+' grupos detectados &mdash; '+ignoradosExact+' marcado'+(ignoradosExact!==1?'s':'')+' como historial v\xe1lido en esta sesi\xf3n</div>' : '';
-    elExact.innerHTML=infoExact+'<div style="background:var(--red-light);border:1px solid #fecaca;border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:12px;color:var(--red);font-weight:600">&#9888; '+exactGroups.length+' grupo'+( exactGroups.length!==1?'s':'')+' con m\xe1s de un registro ACTIVO para la misma c\xe9dula.</div>'
-      +exactGroups.map(([ced,records])=>`<div class="dup-group-card"><div class="dup-group-header"><div class="dup-group-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--red)" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>CC ${escapeHTML(ced)} &mdash; ${escapeHTML(records[0].nombre||'Sin nombre')}</div><span class="dup-score high">${records.length} registros ACTIVOS</span></div><div class="dup-comparison">${records.slice(0,2).map((r,i)=>'<div class="dup-col"><div class="dup-col-title">Registro '+(i+1)+'</div><div class="dup-field-row"><span class="dup-field-label">'+escapeHTML(nombreCampo('clientes'))+'</span><span class="dup-field-val diff">'+escapeHTML(r.cliente||'&mdash;')+'</span></div><div class="dup-field-row"><span class="dup-field-label">Cargo</span><span class="dup-field-val">'+escapeHTML(r.cargo||'&mdash;')+'</span></div><div class="dup-field-row"><span class="dup-field-label">Ingreso</span><span class="dup-field-val">'+escapeHTML(r.ingreso||'&mdash;')+'</span></div></div>').join('')}</div><div class="dup-actions"><span style="font-size:11px;color:var(--text2);font-weight:600;align-self:center">&#191;Qu\xe9 es?</span><button class="dup-btn" onclick="resolverDupExacto('${ced}','traslado')">&#128260; Traslado (cerrar anterior)</button><button class="dup-btn" onclick="resolverDupExacto('${ced}','historial')">&#128203; Historial v&aacute;lido</button><button class="dup-btn" onclick="resolverDupExacto('${ced}','reingreso')">&#8617; Reingreso</button><button class="dup-btn danger" onclick="resolverDupExacto('${ced}','eliminar')">&#128465; Eliminar duplicado</button></div></div>`).join('');
+    elExact.innerHTML=infoExact+'<div style="background:var(--red-light);border:1px solid #fecaca;border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:12px;color:var(--red);font-weight:600">&#9888; '+exactGroups.length+' grupo'+( exactGroups.length!==1?'s':'')+' con m\xe1s de un registro ACTIVO para la misma c\xe9dula en el mismo '+escapeHTML(nombreCampoMin('clientes'))+'.</div>'
+      +exactGroups.map(([llave,records])=>{ const ced=escapeHTML(JSON.stringify(llave)); return `<div class="dup-group-card"><div class="dup-group-header"><div class="dup-group-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--red)" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>CC ${escapeHTML(records[0].cedula)} &mdash; ${escapeHTML(records[0].nombre||'Sin nombre')}</div><span class="dup-score high">${records.length} registros ACTIVOS</span></div><div class="dup-comparison">${records.slice(0,2).map((r,i)=>'<div class="dup-col"><div class="dup-col-title">Registro '+(i+1)+'</div><div class="dup-field-row"><span class="dup-field-label">'+escapeHTML(nombreCampo('clientes'))+'</span><span class="dup-field-val diff">'+escapeHTML(r.cliente||'&mdash;')+'</span></div><div class="dup-field-row"><span class="dup-field-label">Cargo</span><span class="dup-field-val">'+escapeHTML(r.cargo||'&mdash;')+'</span></div><div class="dup-field-row"><span class="dup-field-label">Ingreso</span><span class="dup-field-val">'+escapeHTML(r.ingreso||'&mdash;')+'</span></div></div>').join('')}</div><div class="dup-actions"><span style="font-size:11px;color:var(--text2);font-weight:600;align-self:center">&#191;Qu\xe9 es?</span><button class="dup-btn" onclick="resolverDupExacto(${ced},'traslado')">&#128260; Traslado (cerrar anterior)</button><button class="dup-btn" onclick="resolverDupExacto(${ced},'historial')">&#128203; Historial v&aacute;lido</button><button class="dup-btn" onclick="resolverDupExacto(${ced},'reingreso')">&#8617; Reingreso</button><button class="dup-btn danger" onclick="resolverDupExacto(${ced},'eliminar')">&#128465; Eliminar duplicado</button></div></div>`; }).join('');
   }
 
   // ── Posibles: mismo nombre exacto, distinta cédula ─────────────────
@@ -13322,7 +13369,7 @@ function certsolSearchEmployee() {
       + 'onclick="certsolSelectEmployee(' + e.id + ')">'
       + '<div class="emp-avatar ' + g + '" style="width:28px;height:28px;font-size:10px;flex-shrink:0">' + escapeHTML(ini) + '</div>'
       + '<div style="flex:1"><div style="font-size:13px;font-weight:600;color:var(--text)">' + escapeHTML(e.nombre) + '</div>'
-      + '<div style="font-size:11px;color:var(--text3)">CC ' + escapeHTML(e.cedula) + ' · ' + escapeHTML(e.cargo||'Sin cargo') + '</div></div>'
+      + '<div style="font-size:11px;color:var(--text3)">CC ' + escapeHTML(e.cedula) + ' · ' + escapeHTML(e.cargo||'Sin cargo') + ' · ' + escapeHTML(e.cliente||sinCampo('clientes')) + '</div></div>'
       + '<span class="badge ' + (e.estado==='ACTIVO'?'badge-activo':'badge-inactivo') + '" style="font-size:10px">' + escapeHTML(e.estado) + '</span>'
       + '</div>';
   }).join('');
@@ -13931,7 +13978,7 @@ function certSearchEmployee() {
       + 'onclick="certSelectEmployee(' + e.id + ')">'
       + '<div class="emp-avatar ' + g + '" style="width:28px;height:28px;font-size:10px;flex-shrink:0">' + escapeHTML(ini) + '</div>'
       + '<div style="flex:1"><div style="font-size:13px;font-weight:600;color:var(--text)">' + escapeHTML(e.nombre) + '</div>'
-      + '<div style="font-size:11px;color:var(--text3)">CC ' + escapeHTML(e.cedula) + ' · ' + escapeHTML(e.cargo||'Sin cargo') + '</div></div>'
+      + '<div style="font-size:11px;color:var(--text3)">CC ' + escapeHTML(e.cedula) + ' · ' + escapeHTML(e.cargo||'Sin cargo') + ' · ' + escapeHTML(e.cliente||sinCampo('clientes')) + '</div></div>'
       + '<span class="info-tooltip-wrap">'
       +   '<span class="btn-icon" style="padding:3px 6px;font-size:11px" title="" '
       +     'onmouseover="event.stopPropagation();_certShowInfoTooltip(this,' + idx + ')" onmouseout="event.stopPropagation();_certHideInfoTooltip()" '
