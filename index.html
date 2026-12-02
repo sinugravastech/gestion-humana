@@ -2307,6 +2307,8 @@ tbody td{font-size:12.5px}
           <div class="catalog-list-item" onclick="loadCatalog('novedades_tipos',this)"><span data-catalogo="novedades_tipos">Tipos de Novedad</span> <span class="catalog-count" id="cc-novedades_tipos">—</span></div>
           <div class="catalog-list-item" onclick="loadCatalog('fondosCesantias',this)"><span data-catalogo="fondosCesantias">Fondos de cesant&iacute;as</span> <span class="catalog-count" id="cc-fondosCesantias">—</span></div>
           <div class="catalog-list-item" onclick="loadCatalog('tiposAdjunto',this)"><span data-catalogo="tiposAdjunto">Adjuntos</span> <span class="catalog-count" id="cc-tiposAdjunto">—</span></div>
+          <div class="catalog-list-item" onclick="loadCatalog('bancos',this)"><span data-catalogo="bancos">Bancos</span> <span class="catalog-count" id="cc-bancos">—</span></div>
+          <div class="catalog-list-item" onclick="loadCatalog('tiposCuenta',this)"><span data-catalogo="tiposCuenta">Tipos de cuenta</span> <span class="catalog-count" id="cc-tiposCuenta">—</span></div>
         </div>
         <div class="catalog-panel">
           <div class="catalog-panel-header">
@@ -2821,6 +2823,10 @@ tbody td{font-size:12.5px}
       <div class="info-grid" id="infoLaboral"></div>
       <div class="info-subtitulo">Dotación</div>
       <div class="info-grid" id="infoDotacion"></div>
+      <div id="bloque-bancario" style="display:none">
+        <div class="info-subtitulo">Información bancaria</div>
+        <div class="info-grid" id="infoBancaria"></div>
+      </div>
     </div>
     <div class="panel-tab-content" id="tab-seguridad">
       <div class="info-grid" id="infoSeguridad"></div>
@@ -3445,6 +3451,24 @@ tbody td{font-size:12.5px}
         <div class="form-group">
           <label class="form-label">Talla de zapatos</label>
           <input type="text" class="form-input" id="f_talla_zapatos" maxlength="30" placeholder="Ej: 40, 37">
+        </div>
+
+        <div id="form-bancario" style="display:contents">
+          <div class="form-section">Información bancaria</div>
+          <div class="form-group">
+            <label class="form-label" data-campo="bancos">Banco</label>
+            <select class="form-select" id="f_banco"></select>
+            <span class="form-hint">Los bancos se agregan en Catálogos → <span data-catalogo="bancos">Bancos</span></span>
+          </div>
+          <div class="form-group">
+            <label class="form-label" data-campo="tiposCuenta">Tipo de cuenta</label>
+            <select class="form-select" id="f_tipo_cuenta"></select>
+            <span class="form-hint">Se agregan en Catálogos → <span data-catalogo="tiposCuenta">Tipos de cuenta</span></span>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Número de cuenta</label>
+            <input type="text" inputmode="numeric" class="form-input" id="f_numero_cuenta" maxlength="40" autocomplete="off" placeholder="Ej: 00123456789">
+          </div>
         </div>
 
         <div class="form-section">Notas</div>
@@ -4152,6 +4176,9 @@ function _cbOpenTrasladar() {
   const dd  = document.getElementById('trasladar-cliente-dd');
   const q   = removeAccents(inp.value.trim().toLowerCase());
   const clientes = _clientesPermitidos(CATALOGS.clientes);
+  // Lo escrito manda: si ya no es el que se escogió, ese deja de valer (como en los demás buscadores)
+  const exacto = q ? clientes.find(c => removeAccents(c.toLowerCase()) === q) : '';
+  document.getElementById('trasladar-cliente-val').value = exacto || '';
   const filtered = q ? clientes.filter(c => removeAccents(c.toLowerCase()).includes(q)) : clientes;
   const shown = filtered.slice(0, 60);
   dd.innerHTML = shown.length
@@ -4278,6 +4305,7 @@ async function ejecutarReingreso() {
       horas: emp.horas||'', salario: emp.salario||'', aux_transporte: emp.aux_transporte||'',
       eps: emp.eps||'', afp: emp.afp||'', arl: emp.arl||'', riesgo: emp.riesgo||'',
       talla_camisa: emp.talla_camisa||'', talla_pantalon: emp.talla_pantalon||'', talla_zapatos: emp.talla_zapatos||'',
+      ...(_hayDatosBancarios() ? { banco: emp.banco||'', tipo_cuenta: emp.tipo_cuenta||'', numero_cuenta: emp.numero_cuenta||'' } : {}),
       foto_path: emp.foto_path||null,
       correo: emp.correo||'', incapacitado: emp.incapacitado||false, notas: emp.notas||'',
       ingreso: fechaIngreso, retiro: fechaFinNueva || null,
@@ -4563,6 +4591,14 @@ function openPanel(id){
     ['Talla de pantalón',emp.talla_pantalon],
     ['Talla de zapatos',emp.talla_zapatos],
   ]);
+  // Información bancaria: solo para quien puede editar trabajadores
+  const verBancario = puedeEditar('empleados') && _hayDatosBancarios();
+  document.getElementById('bloque-bancario').style.display = verBancario ? '' : 'none';
+  document.getElementById('infoBancaria').innerHTML = verBancario ? renderInfoGrid([
+    [nombreCampo('bancos'),emp.banco],
+    [nombreCampo('tiposCuenta'),emp.tipo_cuenta],
+    ['Número de cuenta',emp.numero_cuenta],
+  ]) : '';
 
   // Seguridad Social
   document.getElementById('infoSeguridad').innerHTML=renderInfoGrid([
@@ -4742,13 +4778,33 @@ let _editingEmpId = null;
 function _toInputDate(v) {
   if (!v) return '';
   const m = v.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-  return m ? `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}` : '';
+  if (m) return `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+  const iso = v.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);   // también año-mes-día
+  return iso ? `${iso[1]}-${iso[2].padStart(2,'0')}-${iso[3].padStart(2,'0')}` : '';
 }
 // Convierte YYYY-MM-DD (desde input) → DD/MM/AAAA (almacenamiento)
 function _fromInputDate(v) {
   if (!v) return '';
   const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : v;
+}
+// Que una lista (<select>) muestre el valor guardado aunque no esté entre sus opciones (Juan, 26/11/2026: al
+// editar y guardar, un valor que la lista no tenía se borraba o se cambiaba por otro sin que nadie lo escogiera).
+// Si coincide sin importar mayúsculas ni tildes, queda esa opción; si no, se agrega y queda escogida, para que
+// guardar sin tocarla no la cambie.
+function _mostrarValorEnSelect(sel, valor) {
+  if (!sel) return;
+  sel.querySelectorAll('option[data-temp]').forEach(o => o.remove());
+  const v = valor == null ? '' : String(valor);
+  sel.value = v;
+  if (!v || sel.value === v) return;
+  const k = removeAccents(v.trim().toUpperCase());
+  const op = Array.from(sel.options).find(o => o.value && removeAccents(o.value.trim().toUpperCase()) === k);
+  if (op) { sel.value = op.value; return; }
+  const nueva = new Option(v, v);
+  nueva.setAttribute('data-temp', 'true');
+  sel.appendChild(nueva);
+  sel.value = v;
 }
 
 function openEditModal(id){
@@ -4763,17 +4819,24 @@ function openEditModal(id){
     nacimiento:'', escolaridad:'', direccion:'', celular:'', correo:'',
     cliente:'', cargo:'', lugar_trabajo:'', ingreso:'', retiro:'', motivo:'',
     municipio:'', horas:'', salario:'', aux_transporte:'', eps:'', afp:'', arl:'',
-    riesgo:'', talla_camisa:'', talla_pantalon:'', talla_zapatos:'', notas:''
+    riesgo:'', talla_camisa:'', talla_pantalon:'', talla_zapatos:'', banco:'', tipo_cuenta:'', numero_cuenta:'', notas:''
   };
   if (emp) Object.keys(fields).forEach(k => { if (emp[k] !== undefined && emp[k] !== null) fields[k] = emp[k]; });
+  const bloqueBancario = document.getElementById('form-bancario');
+  if (bloqueBancario) bloqueBancario.style.display = _hayDatosBancarios() ? 'contents' : 'none';
   _fotoFormPreparar(emp);
 
   Object.keys(fields).forEach(k => {
     const el = document.getElementById('f_' + k);
     if (!el) return;
-    // Campos de fecha: convertir DD/MM/AAAA → YYYY-MM-DD para el input type="date"
+    // Campos de fecha: convertir DD/MM/AAAA → YYYY-MM-DD para el input type="date". Se guarda cómo venía y
+    // cómo se mostró: si no se toca, saveEdit la deja tal cual (una fecha que el campo no puede mostrar se borraba)
     if (['nacimiento','ingreso','retiro'].includes(k)) {
       el.value = _toInputDate(fields[k]);
+      el.dataset.original = fields[k] || '';
+      el.dataset.mostrado = el.value;
+    } else if (el.tagName === 'SELECT') {
+      _mostrarValorEnSelect(el, fields[k]);
     } else {
       el.value = fields[k];
     }
@@ -4792,6 +4855,17 @@ function openEditModalFromPanel(){
 
 function closeEditModal(){
   document.getElementById('modal-overlay').classList.remove('open');
+}
+
+// Información bancaria del trabajador: banco, tipo de cuenta y número (Juan, 02/12/2026). Las columnas las crea el
+// SQL 117: mientras no se haya corrido, el formulario, la ficha y el Excel no la muestran, y guardar no falla.
+// La ven solo quienes pueden editar trabajadores; Flota no la recibe.
+const _hayDatosBancarios = () => MODO_LOCAL || !EMPLEADOS.length || EMPLEADOS.some(e => 'banco' in e);
+// El número de cuenta se guarda como texto: un número de Excel no debe perder cifras ni salir en notación científica
+function _textoCuenta(v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (typeof v === 'number') return Number.isInteger(v) ? (Number.isSafeInteger(v) ? String(v) : BigInt(v).toString()) : String(v);
+  return String(v).trim();
 }
 
 // Devuelve la forma EXACTA del catálogo si el valor coincide (sin importar mayúsculas/tildes);
@@ -4848,7 +4922,13 @@ async function saveEdit(){
   const nombre = fv('f_nombre');
   if (!nombre) { showToast('El nombre completo es obligatorio'); return; }
 
-  const retiroVal = _fromInputDate(fv('f_retiro'));
+  // Una fecha que no se tocó queda tal cual estaba (ver openEditModal)
+  const fechaForm = fid => {
+    const el = document.getElementById(fid);
+    if (el && el.dataset.original && el.value === (el.dataset.mostrado || '')) return el.dataset.original;
+    return _fromInputDate(fv(fid));
+  };
+  const retiroVal = fechaForm('f_retiro');
   const estadoAuto = retiroVal ? 'INACTIVO' : (fv('f_estado').toUpperCase() || 'ACTIVO');
 
   const datosNuevos = {
@@ -4856,7 +4936,7 @@ async function saveEdit(){
     cedula:      fv('f_cedula').replace(/[\s\.\-]/g,''),
     estado:      estadoAuto,
     genero:      fv('f_genero').toUpperCase(),
-    nacimiento:  _fromInputDate(fv('f_nacimiento')),
+    nacimiento:  fechaForm('f_nacimiento'),
     escolaridad: fv('f_escolaridad'),
     direccion:   fv('f_direccion'),
     celular:     fv('f_celular'),
@@ -4864,8 +4944,8 @@ async function saveEdit(){
     cliente:     fv('f_cliente'),
     cargo:       fv('f_cargo'),
     lugar_trabajo: fv('f_lugar_trabajo'),
-    ingreso:     _fromInputDate(fv('f_ingreso')),
-    retiro:      _fromInputDate(fv('f_retiro')),
+    ingreso:     fechaForm('f_ingreso'),
+    retiro:      retiroVal,
     motivo:      fv('f_motivo'),
     municipio:   fv('f_municipio'),
     horas:       fv('f_horas'),
@@ -4880,8 +4960,14 @@ async function saveEdit(){
     talla_zapatos:  fv('f_talla_zapatos'),
     notas:       fv('f_notas'),
   };
+  // La información bancaria solo se guarda si la base ya tiene sus columnas (SQL 117)
+  if (_hayDatosBancarios()) {
+    datosNuevos.banco         = fv('f_banco');
+    datosNuevos.tipo_cuenta   = fv('f_tipo_cuenta');
+    datosNuevos.numero_cuenta = fv('f_numero_cuenta');
+  }
   // Calcular edad si se ingresó fecha de nacimiento
-  if (datosNuevos.nacimiento) datosNuevos.edad = calcAge(datosNuevos.nacimiento);
+  if (datosNuevos.nacimiento) { const e = calcAge(datosNuevos.nacimiento); if (e) datosNuevos.edad = e; }   // si no se puede calcular, queda la de antes
 
   // ── PREVENCIÓN DE DUPLICADOS: ajustar campos de catálogo a su forma canónica ──
   // Si el valor coincide con uno del catálogo sin importar mayúsculas/tildes,
@@ -5985,19 +6071,23 @@ function buildEstadisticas() {
 // Si hay filtros → exporta solo esos, con una nota en el nombre del archivo.
 function _construirWorkbookEmpleados(source, esFiltrado) {
   const H = encabezadoCampo;
+  // La información bancaria solo la lleva quien puede editar trabajadores (el Visualizador también exporta)
+  const conBanco = puedeEditar('empleados') && _hayDatosBancarios();
   const HEADERS = [
     H('clientes') + ' *', 'NOMBRE COMPLETO *', 'CEDULA *', 'FECHA DE INGRESO *',
     'FECHA DE RETIRO', H('motivosRetiro'), 'ESTADO *', 'GENERO *',
     'FECHA DE NACIMIENTO *', 'EDAD', H('escolaridad'), 'DIRECCION',
     'CELULAR', H('cargos') + ' *', H('lugaresTrabajo'), H('municipios'), H('departamentos'),
     'HORAS LABORALES', 'SALARIO', 'AUX. DE TRANSPORTE', H('eps'), H('afp'), H('arl'),
-    H('nivelesRiesgo'), 'CORREO', 'INCAPACITADO', 'TALLA CAMISA', 'TALLA PANTALON', 'TALLA ZAPATOS', 'NOTAS'
+    H('nivelesRiesgo'), 'CORREO', 'INCAPACITADO', 'TALLA CAMISA', 'TALLA PANTALON', 'TALLA ZAPATOS',
+    ...(conBanco ? [H('bancos'), H('tiposCuenta'), 'NUMERO DE CUENTA'] : []), 'NOTAS'
   ];
   const FIELDS = [
     'cliente','nombre','cedula','ingreso','retiro','motivo','estado','genero',
     'nacimiento','edad','escolaridad','direccion','celular','cargo','lugar_trabajo',
     'municipio','departamento','horas','salario','aux_transporte','eps','afp','arl',
-    'riesgo','correo','incapacitado','talla_camisa','talla_pantalon','talla_zapatos','notas'
+    'riesgo','correo','incapacitado','talla_camisa','talla_pantalon','talla_zapatos',
+    ...(conBanco ? ['banco','tipo_cuenta','numero_cuenta'] : []), 'notas'
   ];
 
   const designRow = Array(HEADERS.length).fill('');
@@ -6019,7 +6109,8 @@ function _construirWorkbookEmpleados(source, esFiltrado) {
     {wch:10},{wch:12},{wch:16},{wch:6}, {wch:20},{wch:32},
     {wch:14},{wch:34},{wch:28},{wch:18},{wch:18},{wch:14},{wch:12},
     {wch:16},{wch:20},{wch:16},{wch:18},{wch:14},{wch:26},
-    {wch:12},{wch:14},{wch:14},{wch:14},{wch:36}
+    {wch:12},{wch:14},{wch:14},{wch:14},
+    ...(conBanco ? [{wch:22},{wch:18},{wch:22}] : []),{wch:36}
   ];
   ws['!freeze'] = {xSplit:0, ySplit:2};
 
@@ -6722,6 +6813,11 @@ async function commitImport() {
       talla_camisa:   (row.talla_camisa||'').toString().trim(),
       talla_pantalon: (row.talla_pantalon||'').toString().trim(),
       talla_zapatos:  (row.talla_zapatos||'').toString().trim(),
+      ...(_hayDatosBancarios() ? {
+        banco:         _snapToCatalog((row.banco||'').toString().trim(), 'bancos'),
+        tipo_cuenta:   _snapToCatalog((row.tipo_cuenta||'').toString().trim(), 'tiposCuenta'),
+        numero_cuenta: _textoCuenta(row.numero_cuenta)
+      } : {}),
       incapacitado: row.incapacitado||'',       notas:   notasExtra,
       tiene_errores: row.status === 'error',
     };
@@ -6830,6 +6926,9 @@ const CATALOGS = {
   ],
   // Fincas y sedes donde trabaja cada persona: el administrador las agrega en Catálogos
   lugaresTrabajo:[],
+  // Bancos y tipos de cuenta de la información bancaria: el administrador los agrega en Catálogos
+  bancos:[],
+  tiposCuenta:[],
   cargos:[],
   eps:[
     'A.i.c.', 'Aliansalud', 'Ambuq ars', 'Anas wayuu', 'Ars convida',
@@ -7100,14 +7199,16 @@ const CATALOG_TITLES = {
   departamentos:'Departamentos', motivosRetiro:'Motivos de retiro',
   escolaridad:'Nivel de Escolaridad', tiposDocumento:'Tipos de documento',
   nivelesRiesgo:'Niveles de riesgo', novedades_tipos:'Tipos de Novedad',
-  fondosCesantias:'Fondos de cesantías', tiposAdjunto:'Adjuntos'
+  fondosCesantias:'Fondos de cesantías', tiposAdjunto:'Adjuntos',
+  bancos:'Bancos', tiposCuenta:'Tipos de cuenta'
 };
 // Nombre del campo que llena cada catálogo, en singular, como sale en el formulario y la ficha
 const CATALOG_CAMPOS = {
   clientes:'Proyecto', lugaresTrabajo:'Lugar de trabajo', cargos:'Cargo', eps:'EPS', afp:'AFP / Pensión', arl:'ARL',
   municipios:'Municipio de trabajo', departamentos:'Departamento', motivosRetiro:'Motivo de retiro',
   escolaridad:'Nivel de escolaridad', tiposDocumento:'Tipo de documento', nivelesRiesgo:'Nivel de riesgo',
-  novedades_tipos:'Tipo de novedad', fondosCesantias:'Fondo de cesantías', tiposAdjunto:'Tipo de adjunto'
+  novedades_tipos:'Tipo de novedad', fondosCesantias:'Fondo de cesantías', tiposAdjunto:'Tipo de adjunto',
+  bancos:'Banco', tiposCuenta:'Tipo de cuenta'
 };
 // Los nombres de fábrica, para «Volver al nombre original»
 const CATALOG_TITLES_FABRICA = Object.assign({}, CATALOG_TITLES);
@@ -7116,7 +7217,8 @@ const CATALOG_USAGE = {
   clientes:{max:500},lugaresTrabajo:{max:500},cargos:{max:2000},eps:{max:500},afp:{max:500},
   arl:{max:500},municipios:{max:7991},departamentos:{max:7991},
   motivosRetiro:{max:7991},escolaridad:{max:7991},tiposDocumento:{max:7991},nivelesRiesgo:{max:7991},
-  novedades_tipos:{max:50}, fondosCesantias:{max:50}
+  novedades_tipos:{max:50}, fondosCesantias:{max:50},
+  bancos:{max:500}, tiposCuenta:{max:50}
 };
 
 // ── Nombres de los catálogos ───────────────────────────────────────────────
@@ -7154,7 +7256,8 @@ const frase = clave => FRASES_CAMPO[clave] ? FRASES_CAMPO[clave]() : '';
 const _ENCABEZADO_FABRICA = {
   clientes:'PROYECTO', lugaresTrabajo:'LUGAR DE TRABAJO', cargos:'CARGO', eps:'EPS', afp:'AFP', arl:'ARL',
   municipios:'MUNICIPIO DE TRABAJO', departamentos:'DEPARTAMENTO', motivosRetiro:'MOTIVO DE RETIRO',
-  escolaridad:'NIVEL DE ESCOLARIDAD', nivelesRiesgo:'NIVEL DE RIESGO'
+  escolaridad:'NIVEL DE ESCOLARIDAD', nivelesRiesgo:'NIVEL DE RIESGO',
+  bancos:'BANCO', tiposCuenta:'TIPO DE CUENTA'
 };
 function encabezadoCampo(key) {
   return nombreCampo(key) === CATALOG_CAMPOS_FABRICA[key] && _ENCABEZADO_FABRICA[key]
@@ -7414,6 +7517,15 @@ function initCatalogs(){
       (CATALOGS.escolaridad||[]).map(v=>`<option value="${v}">${v}</option>`).join('');
     if((CATALOGS.escolaridad||[]).includes(prev)) fEscolaridad.value = prev;
   }
+  // Información bancaria: banco y tipo de cuenta
+  [['f_banco', 'bancos'], ['f_tipo_cuenta', 'tiposCuenta']].forEach(([elId, catKey]) => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    const prev = el.value;
+    el.innerHTML = '<option value="">— Sin especificar —</option>' +
+      (CATALOGS[catKey]||[]).map(v => `<option value="${escapeHTML(v)}">${escapeHTML(v)}</option>`).join('');
+    if ((CATALOGS[catKey]||[]).includes(prev)) el.value = prev;
+  });
   // Fondos de cesantías (cartas de cesantías)
   const certFondo = document.getElementById('certFondo');
   if(certFondo){
@@ -7467,7 +7579,7 @@ function refreshCatalogIfVisible(){
 const CATALOG_FIELD_MAP = {
   clientes:'cliente', lugaresTrabajo:'lugar_trabajo', cargos:'cargo', eps:'eps', afp:'afp', arl:'arl',
   municipios:'municipio', departamentos:'departamento', motivosRetiro:'motivo',
-  escolaridad:'escolaridad', nivelesRiesgo:'riesgo'
+  escolaridad:'escolaridad', nivelesRiesgo:'riesgo', bancos:'banco', tiposCuenta:'tipo_cuenta'
 };
 
 function getCatalogUsage(key) {
@@ -8130,6 +8242,16 @@ function novSearchEmployee() {
   const q = (document.getElementById('nov-search')?.value||'').trim().toLowerCase();
   const res = document.getElementById('nov-search-results');
   if (!res) return;
+  // Lo escrito manda: si ya no es el nombre del empleado escogido, se quita la selección y hay que escoger de nuevo
+  const idEl = document.getElementById('nov-empleado-id');
+  if (idEl && idEl.value) {
+    const elegido = EMPLEADOS.find(e => String(e.id) === String(idEl.value));
+    if (!elegido || (document.getElementById('nov-search')?.value || '').trim() !== (elegido.nombre || '').trim()) {
+      idEl.value = '';
+      const found = document.getElementById('nov-emp-found');
+      if (found) found.style.display = 'none';
+    }
+  }
   if (!q || q.length < 2) { res.style.display='none'; return; }
 
   const matches = EMPLEADOS.filter(e =>
@@ -8498,6 +8620,7 @@ function _abrirModalEditarNovedad(nov) {
   document.getElementById('eno-emp-info').textContent = nov.empleado_nombre + ' · CC ' + nov.empleado_cedula + ' · ' + (nov.empleado_cliente||sinCampo('clientes'));
   const sel = document.getElementById('eno-tipo');
   sel.innerHTML = tipos.map(t => '<option value="'+escapeHTML(t)+'"' + (t===nov.tipo?' selected':'') + '>' + escapeHTML(t) + '</option>').join('');
+  _mostrarValorEnSelect(sel, nov.tipo);   // un tipo que ya no está en la lista se cambiaba solo por el primero
   document.getElementById('eno-descripcion').value = nov.descripcion || '';
 
   // Vacaciones pagadas: si aplica, la fecha de causación y los días pagados vienen de fecha_inicio/dias
@@ -9949,7 +10072,7 @@ function _refrescarSelectCatalogo(selectId, valores){
 function saveCatalogItem(){
   if (_soloConsulta('catalogos')) return;
   const catalogKey = activeCatalog;
-  const val = toSentenceCase(document.getElementById('catNewValue').value.trim());
+  const val = _textoDeCatalogo(catalogKey, document.getElementById('catNewValue').value);
   if(!val){ showToast('Escribe un nombre para el elemento'); return; }
   if(CATALOGS[catalogKey].some(c => removeAccents(c.toUpperCase())===removeAccents(val.toUpperCase()))){ showToast('Este elemento ya existe en el catálogo'); return; }
   CATALOGS[catalogKey].push(val);
@@ -9968,7 +10091,7 @@ function editCatalogInline(idx, key){
   const old = items[idx];
   const newVal = prompt(`Editar "${old}":`, old);
   if(!newVal || !newVal.trim()) return;
-  const norm = toSentenceCase(newVal.trim());
+  const norm = _textoDeCatalogo(key, newVal);
   if(norm === old) { showToast('El elemento ya estaba así, sin cambios'); return; }
   items[idx] = norm;
   initCatalogs();
@@ -9993,7 +10116,7 @@ function deleteCatalogItem(key, idx){
 function addCatalogItem(catKey, targetSelectId){
   const val = prompt(`Agregar nuevo elemento al catálogo de ${CATALOG_TITLES[catKey]||catKey}:`);
   if(!val||!val.trim()) return;
-  const norm = toSentenceCase(val.trim());
+  const norm = _textoDeCatalogo(catKey, val);
   if(!CATALOGS[catKey].some(c => removeAccents(c.toUpperCase())===removeAccents(norm.toUpperCase()))){
     CATALOGS[catKey].push(norm);
     CATALOGS[catKey].sort();
@@ -10166,6 +10289,12 @@ function toSentenceCase(str) {
   const s = String(str).trim().toLowerCase();
   if (!s) return s;
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+// Cómo queda un valor nuevo de un catálogo: los bancos y los tipos de cuenta, como se escriben («BBVA», «AV Villas»);
+// los demás, con mayúscula solo al comienzo
+function _textoDeCatalogo(key, v) {
+  const s = String(v || '').replace(/\s+/g, ' ').trim();
+  return key === 'bancos' || key === 'tiposCuenta' ? s : toSentenceCase(s);
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -11016,6 +11145,10 @@ const HEADER_MAP = {
   'TALLA PANTALON':'talla_pantalon','TALLA PANTALÓN':'talla_pantalon','TALLA DE PANTALON':'talla_pantalon',
   'TALLA DE PANTALÓN':'talla_pantalon','PANTALON':'talla_pantalon','PANTALÓN':'talla_pantalon',
   'TALLA ZAPATOS':'talla_zapatos','TALLA DE ZAPATOS':'talla_zapatos','TALLA ZAPATO':'talla_zapatos','ZAPATOS':'talla_zapatos',
+  // Información bancaria
+  'BANCO':'banco','NOMBRE DEL BANCO':'banco','ENTIDAD BANCARIA':'banco',
+  'TIPO DE CUENTA':'tipo_cuenta','TIPO CUENTA':'tipo_cuenta',
+  'NUMERO DE CUENTA':'numero_cuenta','NÚMERO DE CUENTA':'numero_cuenta','NUMERO CUENTA':'numero_cuenta','CUENTA BANCARIA':'numero_cuenta',
   // Plantilla nueva (formato igual al Excel original, con * en obligatorios)
   'CLIENTE *':'cliente','PROYECTO *':'cliente',
   'NOMBRE COMPLETO *':'nombre',
@@ -11353,6 +11486,18 @@ function validateRow(row) {
     }
   }
 
+  // Información bancaria: el número como texto y avisos si el banco o el tipo de cuenta no están en su catálogo
+  if (row.numero_cuenta !== undefined && row.numero_cuenta !== '') {
+    if (typeof row.numero_cuenta === 'number' && row.numero_cuenta > 999999999999999)
+      issues.push({type:'warn', field:'Número de cuenta', msg:'El número de cuenta tiene más de 15 cifras y Excel pudo cambiarlo: escríbelo como texto en el Excel'});
+    row.numero_cuenta = _textoCuenta(row.numero_cuenta);
+  }
+  [['banco','bancos'],['tipo_cuenta','tiposCuenta']].forEach(([campo, catKey]) => {
+    const v = (row[campo]||'').toString().trim();
+    if (v && CATALOGS[catKey].length && !CATALOGS[catKey].some(c => removeAccents(c.toUpperCase()) === removeAccents(v.toUpperCase())))
+      issues.push({type:'warn', field:nombreCampo(catKey), msg:`${nombreCampo(catKey)} "${escapeHTML(v)}" no está en el catálogo`});
+  });
+
   // Detecci\xf3n de duplicados en memoria: un contrato activo en cada centro de costo se permite (Juan, 23/11/2026),
   // dos en el mismo no
   if(row.cedula){
@@ -11679,11 +11824,13 @@ function downloadTemplate(){
   // en la fila 2), así lo que se exporta también se puede volver a importar. Se arma con SheetJS.
   const wb = _construirWorkbookEmpleados([], false);
   const ws = wb.Sheets['Empleados'];
+  const conBanco = puedeEditar('empleados') && _hayDatosBancarios();
   ws['A1'] = { t:'s', v:'Plantilla de empleados · ' + EMPRESA.nombre + ' — llene desde la fila 3; las columnas con * son obligatorias' };
   XLSX.utils.sheet_add_aoa(ws, [[
     'Camiones', 'Nombre Apellido Apellido', '1000000000', '01/10/2026', '', '', 'ACTIVO', 'MASCULINO',
     '15/05/1990', '', 'Bachiller', 'Calle 1 # 2-3', '3000000000', 'Conductor de tractomula', '', 'Monteria', 'Córdoba',
     '08 HORAS', '$2.100.000', '', 'Nueva eps', 'Porvenir', 'Positiva compañía de seguros', '4', '', 'No', '', '', '',
+    ...(conBanco ? ['Bancolombia', 'Ahorros', '00123456789'] : []),
     'Fila de ejemplo: bórrela antes de importar'
   ]], { origin: 'A3' });
   wb.SheetNames = ['Datos'];
@@ -11699,7 +11846,9 @@ function downloadTemplate(){
       + ' deben existir en Catálogos (mayúsculas y tildes no importan).'],
     ['6. HORAS LABORALES: 04 HORAS, 08 HORAS, 12 HORAS o TURNOS.'],
     ['7. TALLA CAMISA, TALLA PANTALON y TALLA ZAPATOS: opcionales y libres (se escribe la talla tal como se usa).'],
-    ['8. Antes de guardar, la importación muestra un resumen con errores y advertencias para revisar.']
+    ...(conBanco ? [['8. ' + encabezadoCampo('bancos') + ' y ' + encabezadoCampo('tiposCuenta') + ' se agregan en Catálogos. En NUMERO DE CUENTA, '
+      + 'dele a la columna formato de Texto antes de escribir, para que Excel no quite ceros ni cifras.']] : []),
+    [(conBanco ? '9' : '8') + '. Antes de guardar, la importación muestra un resumen con errores y advertencias para revisar.']
   ]);
   instrucciones['!cols'] = [{ wch: 110 }];
   XLSX.utils.book_append_sheet(wb, instrucciones, 'Instrucciones');
@@ -13103,11 +13252,20 @@ function _buildCombobox(sel, items) {
   wrap.appendChild(dd);
   wrap.appendChild(sel);
 
+  // Lo escrito manda (Juan, 26/11/2026: al borrar el motivo de retiro, o al escribir otro cargo sin escogerlo de la
+  // lista, se guardaba el valor de antes). Vacío limpia el valor; si coincide con una opción de la lista (sin
+  // importar mayúsculas ni tildes), queda esa; si no, el select queda vacío y se guarda lo escrito, como antes.
+  const sincronizar = () => {
+    const t = removeAccents(inp.value.trim().toLowerCase());
+    const op = t ? Array.from(sel.options).find(o => o.value && removeAccents(o.value.toLowerCase()) === t) : null;
+    sel.value = op ? op.value : '';
+  };
+
   // Events
   inp.addEventListener('focus', () => { _cbOpen(inp, dd, sel, items, inp.value); });
-  inp.addEventListener('input', () => { _cbOpen(inp, dd, sel, items, inp.value); });
+  inp.addEventListener('input', () => { sincronizar(); _cbOpen(inp, dd, sel, items, inp.value); });
   inp.addEventListener('keydown', (e) => { _cbKey(e, inp, dd, sel); });
-  inp.addEventListener('blur', () => { setTimeout(() => { dd.style.display = 'none'; }, 180); });
+  inp.addEventListener('blur', () => { sincronizar(); setTimeout(() => { dd.style.display = 'none'; }, 180); });
 }
 
 function _cbOpen(inp, dd, sel, items, q) {
@@ -13158,8 +13316,12 @@ function _cbKey(e, inp, dd, sel) {
     if (prev) { hl?.classList.remove('cb-hl'); prev.classList.add('cb-hl'); prev.scrollIntoView({block:'nearest'}); }
   } else if (e.key === 'Enter') {
     e.preventDefault();
-    const target = dd.querySelector('.combobox-item.cb-hl') || dd.querySelector('.combobox-item.cb-selected') || items[0];
+    // Enter elige la opción marcada con las flechas o, si se escribió algo, la que coincide. Con el campo vacío no
+    // elige nada: antes tomaba la primera de la lista, y así salían motivos de retiro que nadie escogió
+    const escrito = inp.value.trim();
+    const target = dd.querySelector('.combobox-item.cb-hl') || (escrito ? (dd.querySelector('.combobox-item.cb-selected') || items[0]) : null);
     if (target) { target.dispatchEvent(new MouseEvent('mousedown')); inp.blur(); }
+    else dd.style.display = 'none';
   } else if (e.key === 'Escape') {
     dd.style.display = 'none';
   }
