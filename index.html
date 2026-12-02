@@ -7494,7 +7494,10 @@ async function guardarDatosCentro() {
 }
 let activeCatalog = 'clientes';
 
-function initCatalogs(){
+// Las listas del formulario y de los certificados, con lo que hay en CATALOGS. Se llenan al abrir la página y otra vez
+// cuando llegan los catálogos de la base (Juan, 02/12/2026: los bancos que él agregaba no le salían a las demás
+// cuentas, porque las listas se llenaban antes de traerlos).
+function _llenarListasFormulario(){
   // Populate form selects from catalogs
   const selMap = {f_cliente:'clientes',f_lugar_trabajo:'lugaresTrabajo',f_cargo:'cargos',f_eps:'eps',f_afp:'afp',f_arl:'arl',f_municipio:'municipios'};
   Object.entries(selMap).forEach(([elId, catKey])=>{
@@ -7532,6 +7535,10 @@ function initCatalogs(){
     certFondo.innerHTML = `<option value="">— Seleccionar —</option>` +
       (CATALOGS.fondosCesantias||[]).map(v=>`<option value="${v}">${v}</option>`).join('');
   }
+}
+
+function initCatalogs(){
+  _llenarListasFormulario();
   updateCatalogSidebar();   // actualiza contadores del sidebar con tamaños reales
   loadCatalog('clientes', document.querySelector('.catalog-list-item'));
 }
@@ -7733,12 +7740,14 @@ async function loadCatalogsFromDB() {
   });
   // Actualizar contadores del sidebar con los tamaños reales cargados desde Supabase
   updateCatalogSidebar();
+  _llenarListasFormulario();
 }
 
 async function persistCatalog(key) {
   if (_soloConsulta('catalogos')) return;   // los catálogos los cambia solo el administrador (regla 112)
   if (!CATALOGS[key]) return;
-  await sb.from('catalogs').upsert({ key, items: CATALOGS[key], updated_at: new Date().toISOString() });
+  const { error } = await sb.from('catalogs').upsert({ key, items: CATALOGS[key], updated_at: new Date().toISOString() });
+  if (error) showToast('⚠ El catálogo no se pudo guardar: ' + escapeHTML(error.message) + '. A los demás no les va a salir.');
 }
 
 // ───────────────────────────────────────────────────────────────────────────
