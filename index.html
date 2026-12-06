@@ -576,6 +576,8 @@ tbody td{padding:11px 14px;font-size:13px;color:var(--text)}
 .login-form-inner{width:100%;}
 .login-form-title{font-size:22px;font-weight:800;color:#1e293b;margin-bottom:5px;}
 .login-form-sub{font-size:13px;color:#64748b;margin-bottom:26px;}
+.login-olvido{display:block;width:max-content;margin:12px auto 2px;font-size:12.5px;font-weight:600;color:#20449a;text-decoration:none;}
+.login-olvido:hover,.login-olvido:focus-visible{text-decoration:underline;}
 .login-label{font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px;display:block;}
 .login-field{width:100%;padding:12px 14px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:14px;color:#1e293b;outline:none;transition:border-color .15s,box-shadow .15s;box-sizing:border-box;background:#f8fafc;margin-bottom:16px;}
 .login-field:focus{border-color:#20449a;background:#fff;box-shadow:0 0 0 3px rgba(0,60,157,.1);}
@@ -1397,6 +1399,8 @@ tbody td{font-size:12.5px}
 
         <button class="login-btn" id="login-btn" onclick="doLogin()">Iniciar sesi&oacute;n</button>
         <div class="login-error" id="login-error"></div>
+        <!-- La contraseña se recupera en el Panel de control y sirve para todos los módulos (Juan, 06/12/2026) -->
+        <a class="login-olvido" id="login-olvido" href="https://panel.sinugravas.com/#olvido">&iquest;Olvid&oacute; su contrase&ntilde;a?</a>
 
         <div class="login-secure-pill">
           <span class="login-secure-dot"></span>
