@@ -2488,6 +2488,17 @@ tbody td{font-size:12.5px}
                 <option value="REGULAR">REGULAR</option>
               </select>
             </div>
+            <!-- Motivo de terminación: solo sale en el certificado laboral de un contrato retirado, y Juan decide si va (11/12/2026) -->
+            <div class="form-group" id="certMotivoRow" style="display:none">
+              <!-- Sin margen abajo para que el cuadro quede a la misma altura que el de «Desempeño», que va al lado -->
+              <div style="display:flex;align-items:center;gap:8px">
+                <label class="form-label" style="margin:0">Motivo de terminaci&oacute;n</label>
+                <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;color:var(--text2)">
+                  <input type="checkbox" id="certIncMotivo" checked onchange="certUpdatePreview()"> Incluir
+                </label>
+              </div>
+              <input type="text" class="form-input" id="certMotivoTxt" readonly tabindex="-1" style="cursor:default" title="Motivo de retiro registrado en la ficha">
+            </div>
             <div class="form-group" id="cert-row-notas" style="grid-column:span 2">
               <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
                 <label class="form-label" style="margin:0">Notas / Observaciones</label>
@@ -14374,7 +14385,7 @@ function certOnTipoDocChange() {
   const esParcial   = (t === 'cesantias_parcial');
 
   // Campos exclusivos del certificado laboral
-  ['cert-row-salario','certHorasRow','certDesempenoRow','cert-row-notas'].forEach(id => {
+  ['cert-row-salario','certHorasRow','certDesempenoRow','certMotivoRow','cert-row-notas'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = esCesantias ? 'none' : '';
   });
@@ -14703,6 +14714,7 @@ function certUpdatePreview() {
   const incHoras  = document.getElementById('certIncHoras')?.checked !== false;
   const incTipoContrato = document.getElementById('certIncTipoContrato')?.checked === true;
   const tipoContratoTxt = document.getElementById('certTipoContrato')?.value || '';
+  const incMotivo = document.getElementById('certIncMotivo')?.checked !== false;   // marcado = sale, como siempre ha salido
 
   const isActivo  = emp.estado === 'ACTIVO';
 
@@ -14776,6 +14788,20 @@ function certUpdatePreview() {
   const ingresoLargo = fechaLargaCert(empDatos.ingreso);
   const retiroLargo  = fechaLargaCert(empDatos.retiro);
 
+  // Casilla «Motivo de terminación»: solo cuando el certificado lo puede llevar (contrato retirado).
+  // El cuadro muestra lo que saldría: el motivo del periodo, o los de cada periodo retirado.
+  const motivoRow = document.getElementById('certMotivoRow');
+  if (motivoRow) motivoRow.style.display = isActivo ? 'none' : '';
+  const motivoTxt = document.getElementById('certMotivoTxt');
+  if (motivoTxt && !isActivo) {
+    const motivos = tieneHistorialEfectivo
+      ? [...new Set(todosContratos.filter(r => r.estado !== 'ACTIVO' && r.motivo).map(r => r.motivo))]
+      : (empDatos.motivo ? [empDatos.motivo] : []);
+    motivoTxt.value = motivos.length ? motivos.join(' · ') : 'Sin motivo registrado';
+    motivoTxt.style.opacity = incMotivo ? '' : '.45';
+    motivoTxt.style.textDecoration = incMotivo ? '' : 'line-through';
+  }
+
   const tipoContratoRow = (incTipoContrato && tipoContratoTxt)
     ? '<tr><td '+tdL+'>Tipo de Contrato:</td><td '+tdR+'>'+escapeHTML(tipoContratoTxt)+'</td></tr>'
     : '';
@@ -14822,7 +14848,7 @@ function certUpdatePreview() {
           + '<div style="font-weight:700;font-size:11px">'+(i+1)+'. '+escapeHTML(r.cliente||'—')+'</div>'
           + '<div style="font-size:11px;margin-top:2px">Cargo: '+escapeHTML(r.cargo||'—')+'</div>'
           + '<div style="font-size:11px">Ingreso: '+ing+' &nbsp;&bull;&nbsp; '+retDisplay+'</div>'
-          + (r.motivo && r.estado!=='ACTIVO' ? '<div style="font-size:11px;color:#475569">Motivo: '+escapeHTML(r.motivo)+'</div>' : '')
+          + (incMotivo && r.motivo && r.estado!=='ACTIVO' ? '<div style="font-size:11px;color:#475569">Motivo: '+escapeHTML(r.motivo)+'</div>' : '')
           + '</div>';
       }).join('');
       filas +=
@@ -14838,7 +14864,7 @@ function certUpdatePreview() {
         +'<tr><td '+tdL+'>'+escapeHTML(nombreCampo('clientes'))+':</td><td '+tdRb+'>'+escapeHTML(empDatos.cliente||'—')+'</td></tr>'
         +'<tr><td '+tdL+'>Cargo desempe\xf1ado:</td><td '+tdRb+'>'+escapeHTML(empDatos.cargo||'—')+'</td></tr>'
         +tipoContratoRow
-        +(incSal ? '<tr><td '+tdL+'>Salario Devengado:</td><td '+tdR+'>'+salTxtHTML+'</td></tr>' : '')        +'<tr><td '+tdL+'>Motivo de terminaci\xf3n del contrato:</td><td '+tdR+'>'+escapeHTML(empDatos.motivo||'—')+'</td></tr>'
+        +(incSal ? '<tr><td '+tdL+'>Salario Devengado:</td><td '+tdR+'>'+salTxtHTML+'</td></tr>' : '')        +(incMotivo ? '<tr><td '+tdL+'>Motivo de terminaci\xf3n del contrato:</td><td '+tdR+'>'+escapeHTML(empDatos.motivo||'—')+'</td></tr>' : '')
         +'<tr><td '+tdL+'>Desempe\xf1o.</td><td '+tdR+'>'+escapeHTML(desempeno)+'</td></tr>';
     }
   }
